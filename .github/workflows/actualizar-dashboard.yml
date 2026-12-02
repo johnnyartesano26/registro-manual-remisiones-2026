@@ -18,12 +18,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Instalar dependencias
-        run: pip install cryptography
-
-      - name: Generar dashboard cifrado desde Google Sheets
-        env:
-          DASH_PWD: ${{ secrets.DASH_PWD }}
+      - name: Generar dashboard desde Google Sheets
         run: python build.py
 
       - name: Publicar cambios (si hay)

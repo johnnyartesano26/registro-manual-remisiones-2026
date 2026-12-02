@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Lee el CSV de remisiones, limpia los datos y genera dashboard.html (cifrado)"""
-import csv, re, json, os, base64, urllib.request
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import csv, re, json, os, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CSV = os.path.join(HERE, "registro_manual_remisiones_2026.csv")
@@ -29,21 +26,6 @@ def download_csv():
         else:
             raise SystemExit(f"No se pudo descargar la hoja y no hay copia local: {e}")
 
-
-PASSWORD = os.environ.get("DASH_PWD")  # clave via variable de entorno (no se guarda en el repo)
-if not PASSWORD:
-    raise SystemExit("Falta la clave: ejecuta con  DASH_PWD='tu_clave' python3 build.py")
-PBKDF2_ITER = 250000
-
-
-def encrypt_data(plaintext, password):
-    salt = os.urandom(16)
-    iv = os.urandom(12)
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=PBKDF2_ITER)
-    key = kdf.derive(password.encode("utf-8"))
-    ct = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
-    b64 = lambda b: base64.b64encode(b).decode("ascii")
-    return {"salt": b64(salt), "iv": b64(iv), "ct": b64(ct), "iter": PBKDF2_ITER}
 
 BOTTLE_L = 0.330  # litros por botella
 
@@ -163,8 +145,7 @@ def main():
     data = {"records": records, "styleOrder": style_order,
             "months": months, "sheetTotals": sheet_totals, "bottleL": BOTTLE_L}
 
-    enc = encrypt_data(json.dumps(data, ensure_ascii=False), PASSWORD)
-    html = TEMPLATE.replace("/*__ENC__*/", json.dumps(enc, ensure_ascii=False))
+    html = TEMPLATE.replace("/*__DATA__*/", json.dumps(data, ensure_ascii=False))
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(html)
 
@@ -246,18 +227,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .gateerr{color:var(--warn);font-size:12px;height:16px;margin-top:10px}
 </style>
 </head>
-<body class="locked">
-<div id="gate">
-  <div class="gatebox">
-    <h1>&#128274; Dashboard Maestro</h1>
-    <p>Registro Manual Remisiones 2026</p>
-    <form id="gateForm" autocomplete="off">
-      <input type="password" id="gatePwd" placeholder="Clave de ingreso" autocomplete="current-password">
-      <button type="submit" id="gateBtn">Ingresar</button>
-    </form>
-    <div class="gateerr" id="gateErr"></div>
-  </div>
-</div>
+<body>
 <header>
   <h1>&#127866; Registro Manual Remisiones 2026</h1>
   <p>Dashboard de remisiones &middot; botellas 0.330 L &middot; litros de barril &middot; total de l&iacute;quido por estilo</p>
@@ -297,39 +267,11 @@ TEMPLATE = r"""<!DOCTYPE html>
 </div>
 
 <script>
-const ENC = /*__ENC__*/;
-let DATA = null, BL = 0.330;
+const DATA = /*__DATA__*/;
+let BL = DATA.bottleL;
 const fmt = (n,d=0)=> n.toLocaleString('es-CO',{minimumFractionDigits:d,maximumFractionDigits:d});
 
-// ---- acceso con clave (descifrado AES-256-GCM en el navegador) ----
-const b64d = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0));
-async function unlock(pwd){
-  const enc = new TextEncoder();
-  const km = await crypto.subtle.importKey('raw', enc.encode(pwd), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey(
-    {name:'PBKDF2', salt:b64d(ENC.salt), iterations:ENC.iter, hash:'SHA-256'},
-    km, {name:'AES-GCM', length:256}, false, ['decrypt']);
-  const pt = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64d(ENC.iv)}, key, b64d(ENC.ct));
-  DATA = JSON.parse(new TextDecoder().decode(pt));
-  BL = DATA.bottleL;
-}
-window.addEventListener('DOMContentLoaded', ()=>{
-  const form=document.getElementById('gateForm'), err=document.getElementById('gateErr'),
-        pwd=document.getElementById('gatePwd'), btn=document.getElementById('gateBtn');
-  pwd.focus();
-  form.addEventListener('submit', async e=>{
-    e.preventDefault(); err.textContent=''; btn.disabled=true; btn.textContent='Verificando...';
-    try{
-      await unlock(pwd.value);
-      document.getElementById('gate').classList.add('hide');
-      document.body.classList.remove('locked');
-      init();
-    }catch(ex){
-      err.textContent='Clave incorrecta';
-      btn.disabled=false; btn.textContent='Ingresar'; pwd.value=''; pwd.focus();
-    }
-  });
-});
+window.addEventListener('DOMContentLoaded', ()=>{ init(); });
 
 const selCli = document.getElementById('fCli');
 const selMes = document.getElementById('fMes');
